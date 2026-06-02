@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Editor / OS junk
+*.swp
+Thumbs.db
+
+# Python (for the app/ folder later)
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env

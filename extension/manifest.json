@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "PinkGiraffe",
+  "version": "0.1.0",
+  "description": "Scans webpages for unknown third-party data traffic.",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"]
+    }
+  ]
+}
