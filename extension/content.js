@@ -1,71 +1,105 @@
-// PinkGiraffe — Phase 2a
-// Counts the page's network requests, separates first- vs third-party, and
-// lists the third-party domains (plain text) after the page settles.
-// Minimal on purpose: this is to prove the detection works, not to look nice.
+// PinkGiraffe — Phase 2b panel (display only).
+// Asks the background worker for this tab's captured data and shows it as a
+// clean list of third-party domains with badges (no numbers). Top-right, with
+// a button to collapse/expand.
 
 (() => {
   if (window.top !== window) return;                       // top page only
   if (document.getElementById("pinkgiraffe-host")) return; // don't inject twice
 
-  // registered domain (eTLD+1): "fonts.googleapis.com" -> "googleapis.com"
-  function getRegisteredDomain(url) {
-    try {
-      const parts = new URL(url).hostname.split(".");
-      return parts.slice(-2).join(".");
-    } catch {
-      return null; // data:, blob:, etc.
-    }
-  }
-
-  const state = {
-    pageDomain: getRegisteredDomain(window.location.href),
-    firstParty: 0,
-    thirdParty: new Map(), // domain -> request count
-  };
-
-  function processEntries(entries) {
-    for (const entry of entries) {
-      const domain = getRegisteredDomain(entry.name);
-      if (!domain) continue;
-      if (domain === state.pageDomain) state.firstParty++;
-      else state.thirdParty.set(domain, (state.thirdParty.get(domain) || 0) + 1);
-    }
-  }
-
-  // minimal panel
   const host = document.createElement("div");
   host.id = "pinkgiraffe-host";
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = `
     <style>
       :host { all: initial; }
-      .pg { position: fixed; bottom: 16px; right: 16px; z-index: 2147483647;
-        width: 280px; max-height: 60vh; overflow-y: auto;
-        font: 12px/1.5 monospace; color: #000; background: #fff;
-        border: 1px solid #000; padding: 8px 10px; }
-      b { display: block; margin-bottom: 6px; }
+      .pg { position: fixed; top: 12px; right: 12px; z-index: 2147483647;
+        width: 260px; max-height: 70vh; display: flex; flex-direction: column;
+        font: 13px/1.4 system-ui, sans-serif; color: #000; background: #fff;
+        border: 1px solid #000; border-radius: 6px; overflow: hidden;
+        box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+      .head { display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+        border-bottom: 1px solid #000; }
+      .title { font-weight: 700; flex: 1; }
+      .toggle { border: 1px solid #000; background: #fff; cursor: pointer;
+        width: 22px; height: 22px; border-radius: 4px; font: inherit; line-height: 1; }
+      .sub { padding: 6px 10px; border-bottom: 1px solid #ddd; color: #444; }
+      .list { overflow-y: auto; }
+      .row { padding: 6px 10px; border-bottom: 1px solid #eee; }
+      .domain { word-break: break-all; }
+      .badges { margin-top: 3px; }
+      .badge { display: inline-block; border: 1px solid #000; border-radius: 3px;
+        padding: 0 5px; margin-right: 4px; font-size: 11px; }
+      .pg.is-collapsed .sub, .pg.is-collapsed .list { display: none; }
     </style>
-    <div class="pg" id="pg-out">PinkGiraffe: waiting…</div>
+    <div class="pg" id="pg-panel">
+      <div class="head">
+        <span class="title">🦒 PinkGiraffe</span>
+        <button class="toggle" id="pg-toggle" title="Hide">–</button>
+      </div>
+      <div class="sub" id="pg-sub">Scanning…</div>
+      <div class="list" id="pg-list"></div>
+    </div>
   `;
   document.body.appendChild(host);
 
-  function render() {
-    const rows = [...state.thirdParty.entries()].sort((a, b) => b[1] - a[1]);
-    const lines = rows.map(([domain, count]) => `${count}\t${domain}`).join("\n");
-    shadow.getElementById("pg-out").innerHTML =
-      `<b>PinkGiraffe — ${state.pageDomain}</b>` +
-      `first-party: ${state.firstParty} | third-party: ${rows.length}\n\n` +
-      (lines || "(no third-party domains)");
-    shadow.getElementById("pg-out").style.whiteSpace = "pre";
+  // collapse / expand
+  const panel = shadow.getElementById("pg-panel");
+  const toggle = shadow.getElementById("pg-toggle");
+  toggle.addEventListener("click", () => {
+    const collapsed = panel.classList.toggle("is-collapsed");
+    toggle.textContent = collapsed ? "+" : "–";
+    toggle.title = collapsed ? "Show" : "Hide";
+  });
+
+  function badge(text) {
+    const b = document.createElement("span");
+    b.className = "badge";
+    b.textContent = text;
+    return b;
   }
 
-  // count silently as requests arrive...
-  const observer = new PerformanceObserver((list) => processEntries(list.getEntries()));
-  observer.observe({ type: "resource", buffered: true });
+  function render(rows) {
+    const sub = shadow.getElementById("pg-sub");
+    const list = shadow.getElementById("pg-list");
+    list.replaceChildren();
 
-  // ...then show the result once, a second after the page load fires.
+    if (!rows || rows.length === 0) {
+      sub.textContent = "No third-party data detected";
+      return;
+    }
+    sub.textContent = "Sites that received your data:";
+
+    for (const r of rows) {
+      const row = document.createElement("div");
+      row.className = "row";
+
+      const d = document.createElement("div");
+      d.className = "domain";
+      d.textContent = r.domain;
+      row.appendChild(d);
+
+      const badges = document.createElement("div");
+      badges.className = "badges";
+      if (r.cookie) badges.appendChild(badge("cookie"));
+      if (r.auth) badges.appendChild(badge("auth"));
+      if (r.params) badges.appendChild(badge("URL data"));
+      row.appendChild(badges);
+
+      list.appendChild(row);
+    }
+  }
+
+  function refresh() {
+    chrome.runtime.sendMessage({ type: "getTraffic" }, (rows) => {
+      if (chrome.runtime.lastError) return; // worker not ready — ignore
+      render(rows);
+    });
+  }
+
+  // Show once, a second after the page settles.
   function showAfterLoad() {
-    setTimeout(render, 1000);
+    setTimeout(refresh, 1000);
   }
   if (document.readyState === "complete") showAfterLoad();
   else window.addEventListener("load", showAfterLoad);

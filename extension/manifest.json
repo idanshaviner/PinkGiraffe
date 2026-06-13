@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
   "name": "PinkGiraffe",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Scans webpages for unknown third-party data traffic.",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["webRequest"],
+  "host_permissions": ["<all_urls>"],
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
