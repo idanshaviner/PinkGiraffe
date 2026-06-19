@@ -18,6 +18,49 @@ test("getRegisteredDomain extracts the eTLD+1", () => {
   assert.equal(getRegisteredDomain("data:image/png;base64,AAAA"), null); // no real domain
 });
 
+test("getRegisteredDomain ignores non-web schemes", () => {
+  assert.equal(getRegisteredDomain("data:text/html,hi"), null);
+  assert.equal(getRegisteredDomain("blob:https://x.com/abc-123"), null);
+  assert.equal(getRegisteredDomain("file:///Users/me/page.html"), null);
+  assert.equal(getRegisteredDomain("chrome://settings"), null);
+  assert.equal(getRegisteredDomain("chrome-extension://abcd/page.html"), null);
+  assert.equal(getRegisteredDomain("about:blank"), null);
+});
+
+test("getRegisteredDomain ignores localhost / loopback", () => {
+  assert.equal(getRegisteredDomain("http://localhost:3000/app"), null);
+  assert.equal(getRegisteredDomain("http://127.0.0.1:8080/"), null);
+  assert.equal(getRegisteredDomain("http://[::1]:9000/"), null);
+});
+
+test("isThirdParty never flags local or non-web traffic", () => {
+  // normal page -> request to localhost: local, so not a third-party leak
+  assert.equal(isThirdParty("https://cnn.com", "http://localhost:3000/x"), false);
+  // browser-internal page as the origin: unknown owner -> never flag
+  assert.equal(isThirdParty("chrome://settings", "https://doubleclick.net/ad"), false);
+});
+
+test("analyzeRequest ignores loopback and non-web targets", () => {
+  // a request to 127.0.0.1 with a cookie must NOT be reported
+  assert.equal(
+    analyzeRequest({
+      url: "http://127.0.0.1:5000/collect?uid=1",
+      initiator: "https://cnn.com",
+      requestHeaders: [{ name: "Cookie", value: "a=1" }],
+    }),
+    null
+  );
+  // a data: URL must NOT be reported
+  assert.equal(
+    analyzeRequest({
+      url: "data:text/html,hi",
+      initiator: "https://cnn.com",
+      requestHeaders: [],
+    }),
+    null
+  );
+});
+
 test("isThirdParty: same owner is first-party, different owner is third-party", () => {
   assert.equal(isThirdParty("https://cnn.com", "https://images.cnn.com/a.jpg"), false);
   assert.equal(isThirdParty("https://cnn.com", "https://doubleclick.net/ad"), true);

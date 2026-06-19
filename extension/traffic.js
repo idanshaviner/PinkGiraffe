@@ -2,12 +2,29 @@
 // Kept separate so it can be unit-tested in plain Node, and reused by the
 // background worker. Every function here is a pure input -> output function.
 
+// Hosts that mean "this machine" — never a real, trackable third party.
+function isLoopbackHost(hostname) {
+  return (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "[::1]"
+  );
+}
+
 // Registered domain (eTLD+1): "fonts.googleapis.com" -> "googleapis.com".
-// NOTE: simplified ("last two labels"); slightly wrong for "bbc.co.uk" etc.
+// Returns null for anything that isn't real web traffic, so it can never be
+// misclassified as a third-party leak:
+//   - non-web schemes: data:, blob:, file:, chrome:, chrome-extension:, about:
+//   - local/loopback hosts: localhost, 127.0.0.1, ::1
+// NOTE: still simplified ("last two labels"); slightly wrong for "bbc.co.uk".
 export function getRegisteredDomain(url) {
   try {
-    const hostname = new URL(url).hostname;
-    if (!hostname) return null; // data:, blob:, about: ... have no host
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const hostname = u.hostname;
+    if (!hostname || isLoopbackHost(hostname)) return null;
     const parts = hostname.split(".");
     return parts.slice(-2).join(".");
   } catch {
