@@ -8,6 +8,77 @@ import { analyzeRequest, summarize } from "./traffic.js";
 // tabId -> Map(domain -> { params, cookie, auth })
 const trafficByTab = new Map();
 
+// Where the local PinkGiraffe assessor app listens. We POST each page's
+// third-party traffic here so the app can score it, log it, and show it on the
+// dashboard at http://127.0.0.1:8787/.
+const ASSESSOR_URL = "http://127.0.0.1:8787/analyze";
+
+// Send one tab's captured traffic to the local assessor. Fire-and-forget: if the
+// app isn't running we just ignore the error, so the extension still works alone.
+async function sendToAssessor(tab, byDomain) {
+  const requests = summarize(byDomain); // [{ domain, params, cookie, auth }, ...]
+  if (requests.length === 0) return;    // nothing worth sending
+
+  const page = tab?.url || "";
+  let pageDomain = "";
+  try {
+    pageDomain = new URL(page).hostname;
+  } catch {
+    /* some tabs (e.g. chrome://) have no normal URL — leave it blank */
+  }
+
+  try {
+    await fetch(ASSESSOR_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page, pageDomain, requests }),
+    });
+  } catch {
+    /* assessor not running / unreachable -> ignore; the panel still works */
+  }
+}
+
+// --- Enforcement: actually BLOCK the domains the app says to block -----------
+// The app serves the user's blocklist at /api/blocklist. We turn each domain
+// into a declarativeNetRequest rule that blocks ALL requests to it, so a blocked
+// tracker receives none of your data. We refresh it on a schedule and right
+// after reporting traffic, so blocking in the app takes effect almost at once.
+const BLOCKLIST_URL = "http://127.0.0.1:8787/api/blocklist";
+
+async function syncBlocklist() {
+  let domains = [];
+  try {
+    const res = await fetch(BLOCKLIST_URL);
+    domains = (await res.json()).domains || [];
+  } catch {
+    return; // app not running -> keep whatever block rules we already have
+  }
+
+  // Replace ALL our dynamic rules with one block rule per blocked domain.
+  const existing = await chrome.declarativeNetRequest.getDynamicRules();
+  const removeRuleIds = existing.map((r) => r.id);
+  const addRules = domains.map((domain, i) => ({
+    id: i + 1,
+    priority: 1,
+    action: { type: "block" },
+    // requestDomains matches the domain AND its subdomains, so blocking
+    // "doubleclick.net" also blocks "stats.g.doubleclick.net".
+    condition: { requestDomains: [domain] },
+  }));
+
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+}
+
+// Service workers sleep, so a repeating alarm is more reliable than setInterval.
+chrome.runtime.onStartup.addListener(syncBlocklist);
+chrome.runtime.onInstalled.addListener(() => {
+  syncBlocklist();
+  chrome.alarms.create("pg-sync-blocklist", { periodInMinutes: 1 });
+});
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "pg-sync-blocklist") syncBlocklist();
+});
+
 // --- capture: runs once per request, all work is O(1) -----------------------
 chrome.webRequest.onBeforeSendHeaders.addListener(
   (details) => {
@@ -47,7 +118,10 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
 // --- answer the page when it asks -------------------------------------------
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "getTraffic" && sender.tab) {
-    sendResponse(summarize(trafficByTab.get(sender.tab.id)));
+    const byDomain = trafficByTab.get(sender.tab.id);
+    sendResponse(summarize(byDomain));        // answer the page's own panel
+    sendToAssessor(sender.tab, byDomain);     // ALSO push it to the local app
+    syncBlocklist();                          // and refresh what we should block
   }
 });
 
