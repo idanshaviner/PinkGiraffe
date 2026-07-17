@@ -46,6 +46,10 @@ async function sendToAssessor(tab, byDomain) {
 const BLOCKLIST_URL = "http://127.0.0.1:8787/api/blocklist";
 
 async function syncBlocklist() {
+  // If the blocking API isn't available (permission not active), do nothing —
+  // never let this break the worker.
+  if (!chrome.declarativeNetRequest) return;
+
   let domains = [];
   try {
     const res = await fetch(BLOCKLIST_URL);
@@ -70,14 +74,18 @@ async function syncBlocklist() {
 }
 
 // Service workers sleep, so a repeating alarm is more reliable than setInterval.
+// Every use of chrome.alarms is guarded so a missing 'alarms' permission can
+// NEVER break service-worker registration (that was causing "Status code: 15").
 chrome.runtime.onStartup.addListener(syncBlocklist);
 chrome.runtime.onInstalled.addListener(() => {
   syncBlocklist();
-  chrome.alarms.create("pg-sync-blocklist", { periodInMinutes: 1 });
+  if (chrome.alarms) chrome.alarms.create("pg-sync-blocklist", { periodInMinutes: 1 });
 });
-chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === "pg-sync-blocklist") syncBlocklist();
-});
+if (chrome.alarms) {
+  chrome.alarms.onAlarm.addListener((a) => {
+    if (a.name === "pg-sync-blocklist") syncBlocklist();
+  });
+}
 
 // --- capture: runs once per request, all work is O(1) -----------------------
 chrome.webRequest.onBeforeSendHeaders.addListener(
