@@ -12,6 +12,10 @@ const trafficByTab = new Map();
 // the on-page panel which domains are blocked, and to enforce the block rules.
 let blockedDomains = new Set();
 
+// domain -> { recommend, risk_label, risk_tier } from the app's assessment, so
+// the panel can colour-code by risk and the toolbar can show a count.
+const verdictByDomain = new Map();
+
 // Where the local PinkGiraffe assessor app listens. We POST each page's
 // third-party traffic here so the app can score it, log it, and show it on the
 // dashboard at http://127.0.0.1:8787/.
@@ -32,13 +36,50 @@ async function sendToAssessor(tab, byDomain) {
   }
 
   try {
-    await fetch(ASSESSOR_URL, {
+    const res = await fetch(ASSESSOR_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ page, pageDomain, requests }),
     });
+    const data = await res.json();
+    // Remember each domain's verdict so the panel can colour-code by risk.
+    for (const r of data.results || []) {
+      verdictByDomain.set(r.domain, {
+        recommend: r.recommend,
+        risk_label: r.risk_label,
+        risk_tier: r.risk_tier,
+      });
+    }
+    updateBadge(tab, requests);
   } catch {
     /* assessor not running / unreachable -> ignore; the panel still works */
+  }
+}
+
+// Show a red count on the toolbar icon = risky trackers on this tab's page.
+function updateBadge(tab, requests) {
+  if (!chrome.action || tab?.id == null) return;
+  const risky = requests.filter((req) => {
+    const v = verdictByDomain.get(req.domain);
+    return v && v.recommend && v.recommend !== "allow";
+  }).length;
+  chrome.action.setBadgeText({ tabId: tab.id, text: risky ? String(risky) : "" });
+  chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#d23b3b" });
+}
+
+// Block a domain straight from the on-page panel: tell the app, then re-sync so
+// the block is enforced immediately.
+async function blockDomain(domain) {
+  try {
+    await fetch("http://127.0.0.1:8787/api/decide", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain, decision: "block" }),
+    });
+    await syncBlocklist();
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -134,15 +175,27 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "getTraffic" && sender.tab) {
     const byDomain = trafficByTab.get(sender.tab.id);
-    // Annotate each domain with whether it's currently blocked, so the panel
-    // can show a clear BLOCKED indicator.
-    const rows = summarize(byDomain).map((r) => ({
-      ...r,
-      blocked: blockedDomains.has(r.domain),
-    }));
+    // Annotate each domain with its verdict + blocked state, so the panel can
+    // colour-code by risk and show a BLOCKED indicator.
+    const rows = summarize(byDomain).map((r) => {
+      const v = verdictByDomain.get(r.domain) || {};
+      return {
+        ...r,
+        blocked: blockedDomains.has(r.domain),
+        recommend: v.recommend,      // 'allow' | 'warn' | 'block'
+        risk_label: v.risk_label,    // 'low' | 'medium' | 'high' | 'critical'
+      };
+    });
     sendResponse(rows);                       // answer the page's own panel
     sendToAssessor(sender.tab, byDomain);     // ALSO push it to the local app
     syncBlocklist();                          // and refresh what we should block
+    return; // responded synchronously
+  }
+
+  if (msg?.type === "blockDomain" && msg.domain) {
+    // Block button in the panel -> block via the app, then confirm to the page.
+    blockDomain(msg.domain).then((ok) => sendResponse({ ok }));
+    return true; // keep the message channel open for the async response
   }
 });
 

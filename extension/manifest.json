@@ -3,6 +3,9 @@
   "name": "PinkGiraffe",
   "version": "0.3.1",
   "description": "Scans webpages for unknown third-party data traffic.",
+  "action": {
+    "default_title": "PinkGiraffe — risky trackers on this page"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"

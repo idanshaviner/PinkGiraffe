@@ -33,6 +33,13 @@
       .badge.blocked { background: #d23b3b; color: #fff; border-color: #d23b3b; font-weight: 700; }
       .row.is-blocked { background: #fdf0f0; }
       .row.is-blocked .domain { text-decoration: line-through; color: #999; }
+      /* Risk colour bar on the left of each row. */
+      .row.risk-block { border-left: 4px solid #d23b3b; }
+      .row.risk-warn  { border-left: 4px solid #c9870a; }
+      .row.risk-allow { border-left: 4px solid #1f9d6b; }
+      .block-btn { margin-top: 5px; font: inherit; font-size: 11px; padding: 2px 9px;
+        border: 1px solid #d23b3b; background: #fff; color: #d23b3b; border-radius: 3px; cursor: pointer; }
+      .block-btn:hover { background: #d23b3b; color: #fff; }
       .pg.is-collapsed .sub, .pg.is-collapsed .list { display: none; }
     </style>
     <div class="pg" id="pg-panel">
@@ -80,7 +87,12 @@
 
     for (const r of rows) {
       const row = document.createElement("div");
-      row.className = r.blocked ? "row is-blocked" : "row";
+      row.className = "row";
+      // Colour the row by risk (blocked wins, then the app's recommendation).
+      if (r.blocked) row.classList.add("is-blocked");
+      else if (r.recommend === "block") row.classList.add("risk-block");
+      else if (r.recommend === "warn") row.classList.add("risk-warn");
+      else if (r.recommend === "allow") row.classList.add("risk-allow");
 
       const d = document.createElement("div");
       d.className = "domain";
@@ -96,6 +108,19 @@
       if (r.params) badges.appendChild(badge("URL data"));
       row.appendChild(badges);
 
+      // A Block button on risky, not-yet-blocked domains.
+      if (!r.blocked && (r.recommend === "warn" || r.recommend === "block")) {
+        const btn = document.createElement("button");
+        btn.className = "block-btn";
+        btn.textContent = "Block";
+        btn.addEventListener("click", () => {
+          btn.textContent = "Blocking…";
+          btn.disabled = true;
+          chrome.runtime.sendMessage({ type: "blockDomain", domain: r.domain }, () => refresh());
+        });
+        row.appendChild(btn);
+      }
+
       list.appendChild(row);
     }
   }
@@ -107,9 +132,11 @@
     });
   }
 
-  // Show once, a second after the page settles.
+  // Show shortly after load, then keep it live so risk colours, new trackers,
+  // and blocked state stay up to date (the app's verdicts arrive a beat later).
   function showAfterLoad() {
     setTimeout(refresh, 1000);
+    setInterval(refresh, 3000);
   }
   if (document.readyState === "complete") showAfterLoad();
   else window.addEventListener("load", showAfterLoad);
