@@ -30,6 +30,9 @@
       .badges { margin-top: 3px; }
       .badge { display: inline-block; border: 1px solid #000; border-radius: 3px;
         padding: 0 5px; margin-right: 4px; font-size: 11px; }
+      .badge.blocked { background: #d23b3b; color: #fff; border-color: #d23b3b; font-weight: 700; }
+      .row.is-blocked { background: #fdf0f0; }
+      .row.is-blocked .domain { text-decoration: line-through; color: #999; }
       .pg.is-collapsed .sub, .pg.is-collapsed .list { display: none; }
     </style>
     <div class="pg" id="pg-panel">
@@ -52,9 +55,9 @@
     toggle.title = collapsed ? "Show" : "Hide";
   });
 
-  function badge(text) {
+  function badge(text, extraClass) {
     const b = document.createElement("span");
-    b.className = "badge";
+    b.className = extraClass ? "badge " + extraClass : "badge";
     b.textContent = text;
     return b;
   }
@@ -68,11 +71,16 @@
       sub.textContent = "No third-party data detected";
       return;
     }
-    sub.textContent = "Sites that received your data:";
+
+    // Header shows how many domains are blocked, so the state is obvious.
+    const blockedCount = rows.filter((r) => r.blocked).length;
+    sub.textContent = blockedCount
+      ? `Sites that received your data — ${blockedCount} blocked:`
+      : "Sites that received your data:";
 
     for (const r of rows) {
       const row = document.createElement("div");
-      row.className = "row";
+      row.className = r.blocked ? "row is-blocked" : "row";
 
       const d = document.createElement("div");
       d.className = "domain";
@@ -81,6 +89,8 @@
 
       const badges = document.createElement("div");
       badges.className = "badges";
+      // Show the BLOCKED badge first so it stands out.
+      if (r.blocked) badges.appendChild(badge("🚫 blocked", "blocked"));
       if (r.cookie) badges.appendChild(badge("cookie"));
       if (r.auth) badges.appendChild(badge("auth"));
       if (r.params) badges.appendChild(badge("URL data"));

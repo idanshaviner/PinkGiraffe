@@ -8,6 +8,10 @@ import { analyzeRequest, summarize } from "./traffic.js";
 // tabId -> Map(domain -> { params, cookie, auth })
 const trafficByTab = new Map();
 
+// The set of domains currently blocked (kept in sync with the app). Used to tell
+// the on-page panel which domains are blocked, and to enforce the block rules.
+let blockedDomains = new Set();
+
 // Where the local PinkGiraffe assessor app listens. We POST each page's
 // third-party traffic here so the app can score it, log it, and show it on the
 // dashboard at http://127.0.0.1:8787/.
@@ -57,6 +61,9 @@ async function syncBlocklist() {
   } catch {
     return; // app not running -> keep whatever block rules we already have
   }
+
+  // Remember the blocklist so the on-page panel can mark blocked domains.
+  blockedDomains = new Set(domains);
 
   // Replace ALL our dynamic rules with one block rule per blocked domain.
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
@@ -127,7 +134,13 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "getTraffic" && sender.tab) {
     const byDomain = trafficByTab.get(sender.tab.id);
-    sendResponse(summarize(byDomain));        // answer the page's own panel
+    // Annotate each domain with whether it's currently blocked, so the panel
+    // can show a clear BLOCKED indicator.
+    const rows = summarize(byDomain).map((r) => ({
+      ...r,
+      blocked: blockedDomains.has(r.domain),
+    }));
+    sendResponse(rows);                       // answer the page's own panel
     sendToAssessor(sender.tab, byDomain);     // ALSO push it to the local app
     syncBlocklist();                          // and refresh what we should block
   }
